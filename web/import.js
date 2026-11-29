@@ -16,6 +16,7 @@ function buildPrompt(id){
     "- Kod ishga tushira olmasang, \"rasm_data\" yozma. base64 matnini hech qachon oʻzing toʻqima.",
     "- Bir nechta savolga umumiy matn boʻlsa, uni oʻsha savollarning har birining \"matn\"iga qoʻsh.",
     "- \"variantlar\" ichida A), B) harflarini yozma.",
+    "- \"javoblar\"da har bir yozilishni alohida element qil. Qavs, izoh yoki \"yoki\" soʻzini qoʻshma.",
     "",
     "Format namunasi:",
     "{",
@@ -36,6 +37,7 @@ function buildPrompt(id){
       "- Koʻpi bilan 100 ta savol.");
     return lines.join("\n");
   }
+  lines.push("\"fan\" qiymatini namunadagidek qoldir. Har bir \"n\" faqat bir marta kelsin: a) va b) bandlari bitta savol ichida boʻladi.");
   lines.push("Test tuzilishi ("+t.name+", jami "+t.slots.length+" ta savol). \"n\" — savolning shu tuzilishdagi raqami:");
   var i=0,j,s;
   while(i<t.slots.length){
@@ -71,7 +73,24 @@ function readImport(text){
   return d;
 }
 function str(v,max){return typeof v==="string"||typeof v==="number"?String(v).trim().slice(0,max):""}
-function accList(v){return [].concat(v==null?[]:v).map(function(a){return str(a,200)}).filter(valid).slice(0,20)}
+/* "Devoni vazir (yoki Xoja buzurg)" → ikkita alohida javob; qavs ichidagi izoh olib tashlanadi.
+   Aks holda oʻquvchi butun qatorni yozishi kerak boʻlib qoladi. */
+function spread(a){
+  var m=a.match(/^(.*[A-Za-zʻʼ’».].*?)\s+\(([^()]+)\)$/);
+  if(!m||/[√π^=<>≤≥]/.test(a)||/[0-9]/.test(m[2]))return [a]; /* formula va shartlar tegilmaydi */
+  var alt=m[2].trim(),y=alt.match(/^yoki\s+(.+)$/i);
+  if(y)return [m[1],y[1]];
+  return /^\S{2,8}$/.test(alt)&&/[A-Z].*[A-Z]/.test(alt)?[m[1],alt]:[m[1]];
+}
+function accList(v,split){
+  var out=[];
+  [].concat(v==null?[]:v).forEach(function(a){
+    a=str(a,200);var l=spread(a);
+    if(l[0]!==a&&split)split.hit=true;
+    out=out.concat(l);
+  });
+  return out.filter(valid).slice(0,20);
+}
 /* "javoblar": [["12"],["5"]] — bandlar; ["Navoiy"] — bitta band. */
 function answerParts(q){
   var j=q.javoblar;
@@ -139,18 +158,59 @@ async function sendPics(jobs){
   mk.sort(function(a,b){return a-b});render();showMiss();
 }
 
-/* Faylda "fan" boʻlmasa, roʻyxatda tanlangani olinadi. */
+/* AI "fan"ga kod oʻrniga nom yozishi mumkin: "Tarix", "tarix", "Ingliz tili". */
+function plain(v){return String(v).toLowerCase().replace(/[ʻʼ'‘’`´\s]/g,"")}
+function findFan(v){
+  var x=plain(v),id;
+  if(!x)return "";
+  for(id in CFG.tpl)if(plain(id)===x||plain(CFG.tpl[id].name)===x)return id;
+  return ["ingliztili","nemistili","fransuztili"].indexOf(x)>-1?"multi":null;
+}
+/* Faylda "fan" boʻlmasa yoki tanilmasa, roʻyxatda tanlangani olinadi. */
 function fanOf(d){
-  var id=d.fan===undefined?$("tpl").value:str(d.fan,20);
-  if(id&&!CFG.tpl.hasOwnProperty(id))throw new Error("Fayldagi fan notanish: "+id+". Fanni tanlab, koʻrsatmani qayta nusxalang.");
-  return id;
+  var id=d.fan===undefined||d.fan===null?null:findFan(str(d.fan,40));
+  return id===null?$("tpl").value:id;
+}
+/* Bitta raqam ikki marta kelsa (a va b alohida yozilgan), ochiq savolda birlashtiriladi. */
+function joinBands(a,b){
+  var lines=str(a.matn,8000).split("\n");
+  str(b.matn,8000).split("\n").forEach(function(l){if(lines.indexOf(l)<0)lines.push(l)});
+  return {n:a.n,matn:lines.join("\n"),javoblar:answerParts(a).concat(answerParts(b)),rasm:a.rasm===true||b.rasm===true,rasm_data:imgData(a)||imgData(b)};
+}
+function byNumber(list,slots,extra){
+  var by={};
+  list.forEach(function(q){
+    var n=parseInt(q.n,10),s=slots[n-1];
+    if(!s)extra.push(str(q.n,6)||"?");
+    else if(!by[n])by[n]=q;
+    else if(s.type==="o"&&!optList(q).length&&!optList(by[n]).length)by[n]=joinBands(by[n],q);
+    else extra.push(n);
+  });
+  return by;
+}
+/* Qolipga joylansa maʼlumoti yoʻqoladigan savollar: variantli ↔ yozma turi mos emas. */
+function misfits(d,id){
+  var slots=CFG.tpl[id].slots,by=byNumber(d.savollar,slots,[]),out=[];
+  slots.forEach(function(s){
+    var q=by[s.n];if(!q)return;
+    var o=optList(q).length,w=answerParts(q).some(function(p){return accList(p).length});
+    if(s.type==="y1"||s.type==="y2"?o>s.k||!o&&w:o>0)out.push(s.n);
+  });
+  return out;
 }
 function applyImport(d){
-  var id=fanOf(d),notes=[],extra=[],absent=[],oneBand=[],pics=[];
+  var id=fanOf(d),notes=[],extra=[],absent=[],oneBand=[],pics=[],split=[],min=parseInt(d.vaqt,10);
+  if(d.fan&&findFan(str(d.fan,40))===null)notes.push("Fayldagi fan tanilmadi: "+str(d.fan,40)+".");
+  var wrong=id?misfits(d,id):[];
+  if(wrong.length){
+    /* Hech bir savol yoʻqolmasligi uchun erkin test. */
+    notes.push("Fayl «"+CFG.tpl[id].name+"» qolipiga mos emas ("+wrong.slice(0,10).join(", ")+"-savol turi boshqacha), shuning uchun Erkin test qilib joylandi. Qolip kerak boʻlsa, fanni tanlab, koʻrsatmani qayta nusxalang.");
+    if(!(min>=1))min=CFG.tpl[id].min;
+    id="";
+  }
   fillTpl(id);
   if(id){
-    var by={},slots=CFG.tpl[id].slots;
-    d.savollar.forEach(function(q){var n=parseInt(q.n,10);if(n>=1&&n<=slots.length&&!by[n])by[n]=q;else extra.push(str(q.n,6)||"?")});
+    var slots=CFG.tpl[id].slots,by=byNumber(d.savollar,slots,extra);
     ARR.forEach(function(a){S[a]=[]});
     slots.forEach(function(s){
       var q=by[s.n]||{},p=s.type==="o"?answerParts(q):[],count=s.type==="o"?Math.min(6,p.length||s.parts):1;
@@ -161,7 +221,7 @@ function applyImport(d){
         var e=entry(s,count>1?L[j].toLowerCase():""),i=S.meta.length;
         ARR.forEach(function(a){S[a].push(e[a])});
         if(!j)putText(i,q,pics);
-        if(s.type==="o")S.acc[i]=accList(p[j]);else if(s.type!=="m")putChoice(i,q,s.k);
+        if(s.type==="o"){var f={};S.acc[i]=accList(p[j],f);if(f.hit&&split.indexOf(s.n)<0)split.push(s.n)}else if(s.type!=="m")putChoice(i,q,s.k);
       }
     });
   }else{
@@ -171,13 +231,13 @@ function applyImport(d){
     $("soni").value=list.length;$("var").value=k;sync();
     list.forEach(function(q,i){
       putText(i,q,pics);
-      if(!optList(q).length&&q.javoblar!=null){var p=answerParts(q);S.w[i]=true;S.acc[i]=accList(p[0]);if(p.length>1)notes.push((i+1)+"-savol: faqat a) bandi olindi.")}
+      if(!optList(q).length&&q.javoblar!=null){var p=answerParts(q),f={};S.w[i]=true;S.acc[i]=accList(p[0],f);if(f.hit)split.push(i+1);if(p.length>1)notes.push((i+1)+"-savol: faqat a) bandi olindi.")}
       else putChoice(i,q,k);
     });
     if(d.savollar.length>100)notes.push("Faqat birinchi 100 ta savol olindi.");
   }
   if(str(d.nom,120))$("nom").value=str(d.nom,120);
-  var min=parseInt(d.vaqt,10);if(min>=1&&min<=600)$("vaqt").value=min;
+  if(min>=1&&min<=600)$("vaqt").value=min;
   sync();
   var jobs=placePics(pics);
   var noAns=[],noImg=[],other=[],total=0,i,x;
@@ -195,9 +255,9 @@ function applyImport(d){
   render();
   var sum=total+" ta savol joylandi"+(id?" ("+CFG.tpl[id].name+")":"")+(jobs.length?"":", toʻliq: "+(total-mk.length))+".";
   var h="<b>"+esc(sum)+"</b>",line=function(t,a){if(a.length)h+="<span>"+esc(t+": "+a.slice(0,15).join(", ")+(a.length>15?" … (jami "+a.length+")":""))+"</span>"};
-  line("Javob yetishmaydi",noAns);line("Rasm qoʻshing",noImg);line("Matn yoki variant yetishmaydi",other);
-  line("Faylda yoʻq savollar",absent);line("Qolipga sigʻmagan raqamlar",extra);line("Bandlari ajratilmagan, tekshiring",oneBand);
   notes.forEach(function(n){h+="<span>"+esc(n)+"</span>"});
+  line("Javob yetishmaydi",noAns);line("Rasm qoʻshing",noImg);line("Matn yoki variant yetishmaydi",other);
+  line("Faylda yoʻq savollar",absent);line("Qolipga sigʻmagan raqamlar",extra);line("Bandlari ajratilmagan, tekshiring",oneBand);line("Qavsli javoblar ajratildi, tekshiring",split);
   if(jobs.length)h+='<span id="imppics"></span>';
   h+="<span>AI xato qilishi mumkin: javoblarni tekshiring, keyin pastdagi Yuklash tugmasini bosing.</span>";
   $("impmsg").className="impmsg";$("impmsg").innerHTML=h;
@@ -206,7 +266,7 @@ function applyImport(d){
 }
 function importText(text){
   var d;
-  try{d=readImport(String(text));fanOf(d)}catch(e){impError(e.message);return}
+  try{d=readImport(String(text))}catch(e){impError(e.message);return}
   var run=function(ok){if(!ok)return;try{applyImport(d);$("imptext").value=""}catch(e){impError(e.message)}};
   if(!isFilled())return run(true);
   confirmBox("Kiritilgan savollar fayldagilar bilan almashtiriladi. Davom etilsinmi?",run);
