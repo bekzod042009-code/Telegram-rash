@@ -5,13 +5,15 @@
 function buildPrompt(id){
   var t=id&&CFG.tpl[id],lines=[
     "Biriktirilgan fayldagi (PDF yoki rasm) testni JSON koʻrinishiga oʻtkaz.",
-    "Javobingda faqat bitta JSON kod bloki boʻlsin, boshqa hech narsa yozma. Imkon boʻlsa, uni test.json fayli qilib ham ber.",
+    "Natijani test.json fayli qilib ber. Fayl yarata olmasang, javobingda faqat bitta JSON kod bloki boʻlsin, boshqa hech narsa yozma.",
     "",
     "Qoidalar:",
     "- Savol va variant matnlarini aslidagidek koʻchir: qisqartirma, tarjima qilma, savol toʻqima, birorta savolni tashlab ketma.",
     "- Toʻgʻri javobni faqat fayldagi javoblar kalitidan ol. Kalit boʻlmasa yoki aniq boʻlmasa, \"javob\": null yoki boʻsh roʻyxat qoldir. Savolni oʻzing yechma.",
     "- Formulalarni oddiy matnda yoz (masalan: x², √3, π, 1/2). LaTeX ($, \\frac) ishlatma.",
     "- Savolda rasm, chizma, grafik, xarita yoki rasmli jadval boʻlsa, \"rasm\": true qoʻy.",
+    "- Kod ishga tushira olsang (masalan, Python), rasmlarni ham faylga qoʻsh: PDF sahifasini rasmga aylantir, shu savolga tegishli rasmni toʻliq kesib ol (bir nechta boʻlsa, bitta rasmga jamla), eni 1200 pikseldan oshmaydigan JPEG qil va shu savolga \"rasm_data\": \"data:image/jpeg;base64,...\" deb yoz. Faylni kod bilan yarat va har bir kesilgan rasmni koʻrib tekshir.",
+    "- Kod ishga tushira olmasang, \"rasm_data\" yozma. base64 matnini hech qachon oʻzing toʻqima.",
     "- Bir nechta savolga umumiy matn boʻlsa, uni oʻsha savollarning har birining \"matn\"iga qoʻsh.",
     "- \"variantlar\" ichida A), B) harflarini yozma.",
     "",
@@ -95,7 +97,47 @@ function putChoice(i,q,k){
   for(var j=0;j<6;j++)S.opt[i][j]=j<k?o[j]||"":"";
   S.ans[i]=letter(q.javob,k);
 }
-function putText(i,q){S.txt[i]=str(q.matn,8000);S.need[i]=q.rasm===true}
+/* Fayl ichidagi rasm (base64). Notoʻgʻri boʻlsa null. */
+function imgData(q){
+  var v=q.rasm_data||q.rasm;
+  return typeof v==="string"&&v.length>100?v:null;
+}
+function dataBlob(v){
+  var m=v.match(/^\s*data:(image\/(?:jpeg|png|webp));base64,/i),raw=(m?v.slice(m[0].length):v).replace(/\s+/g,"");
+  if(raw.length>8e6)return null;
+  try{var bin=atob(raw)}catch(e){return null}
+  var a=new Uint8Array(bin.length);for(var i=0;i<bin.length;i++)a[i]=bin.charCodeAt(i);
+  return new Blob([a],{type:m?m[1]:"image/jpeg"});
+}
+function putText(i,q,pics){
+  var v=imgData(q);
+  S.txt[i]=str(q.matn,8000);S.need[i]=q.rasm===true||!!v;
+  if(v&&!printed)pics.push({i:i,data:v});
+}
+/* Rasmlar avval formaga qoʻyiladi (darhol koʻrinadi), keyin birma-bir yuklanadi. */
+function placePics(pics){
+  return pics.map(function(p){
+    var b=dataBlob(p.data),m=b?{busy:true,url:URL.createObjectURL(b)}:null;
+    S.img[p.i]=m;
+    return {m:m,blob:b,q:qNum(p.i)};
+  });
+}
+/* Yuklanmagan rasm savolida "rasm qoʻshing" eslatmasi qoladi. */
+async function sendPics(jobs){
+  var draft=S,bad=[],k,j,i;
+  var status=function(t){var el=$("imppics");if(el)el.textContent=t};
+  for(k=0;k<jobs.length;k++){
+    if(draft!==S)return; /* forma almashtirilgan */
+    j=jobs[k];status("Rasmlar yuklanmoqda: "+k+" / "+jobs.length+". Tugaguncha kuting.");
+    if(!j.m){bad.push(j.q);continue}
+    try{await sendImg(j.m,j.blob,null)}catch(e){bad.push(j.q)}
+  }
+  if(draft!==S)return;
+  status("Fayldan "+(jobs.length-bad.length)+" ta rasm yuklandi, toʻgʻri kesilganini tekshiring."+(bad.length?" Yuklanmadi, oʻzingiz qoʻshing: "+bad.join(", ")+".":""));
+  if(!bad.length)return;
+  for(i=0;i<S.n;i++)if(!isB(i)&&!rowOk(i)&&mk.indexOf(i)<0)mk.push(i);
+  mk.sort(function(a,b){return a-b});render();showMiss();
+}
 
 /* Faylda "fan" boʻlmasa, roʻyxatda tanlangani olinadi. */
 function fanOf(d){
@@ -104,7 +146,7 @@ function fanOf(d){
   return id;
 }
 function applyImport(d){
-  var id=fanOf(d),notes=[],extra=[],absent=[],oneBand=[];
+  var id=fanOf(d),notes=[],extra=[],absent=[],oneBand=[],pics=[];
   fillTpl(id);
   if(id){
     var by={},slots=CFG.tpl[id].slots;
@@ -118,7 +160,7 @@ function applyImport(d){
       for(var j=0;j<count;j++){
         var e=entry(s,count>1?L[j].toLowerCase():""),i=S.meta.length;
         ARR.forEach(function(a){S[a].push(e[a])});
-        if(!j)putText(i,q);
+        if(!j)putText(i,q,pics);
         if(s.type==="o")S.acc[i]=accList(p[j]);else if(s.type!=="m")putChoice(i,q,s.k);
       }
     });
@@ -128,7 +170,7 @@ function applyImport(d){
     k=k?Math.max(2,k):4;
     $("soni").value=list.length;$("var").value=k;sync();
     list.forEach(function(q,i){
-      putText(i,q);
+      putText(i,q,pics);
       if(!optList(q).length&&q.javoblar!=null){var p=answerParts(q);S.w[i]=true;S.acc[i]=accList(p[0]);if(p.length>1)notes.push((i+1)+"-savol: faqat a) bandi olindi.")}
       else putChoice(i,q,k);
     });
@@ -137,6 +179,7 @@ function applyImport(d){
   if(str(d.nom,120))$("nom").value=str(d.nom,120);
   var min=parseInt(d.vaqt,10);if(min>=1&&min<=600)$("vaqt").value=min;
   sync();
+  var jobs=placePics(pics);
   var noAns=[],noImg=[],other=[],total=0,i,x;
   mk=[];
   for(i=0;i<S.n;i++){
@@ -150,14 +193,16 @@ function applyImport(d){
     else if(!miss)other.push(qNum(i));
   }
   render();
-  var sum=total+" ta savol joylandi"+(id?" ("+CFG.tpl[id].name+")":"")+", toʻliq: "+(total-mk.length)+".";
+  var sum=total+" ta savol joylandi"+(id?" ("+CFG.tpl[id].name+")":"")+(jobs.length?"":", toʻliq: "+(total-mk.length))+".";
   var h="<b>"+esc(sum)+"</b>",line=function(t,a){if(a.length)h+="<span>"+esc(t+": "+a.slice(0,15).join(", ")+(a.length>15?" … (jami "+a.length+")":""))+"</span>"};
   line("Javob yetishmaydi",noAns);line("Rasm qoʻshing",noImg);line("Matn yoki variant yetishmaydi",other);
   line("Faylda yoʻq savollar",absent);line("Qolipga sigʻmagan raqamlar",extra);line("Bandlari ajratilmagan, tekshiring",oneBand);
   notes.forEach(function(n){h+="<span>"+esc(n)+"</span>"});
+  if(jobs.length)h+='<span id="imppics"></span>';
   h+="<span>AI xato qilishi mumkin: javoblarni tekshiring, keyin pastdagi Yuklash tugmasini bosing.</span>";
   $("impmsg").className="impmsg";$("impmsg").innerHTML=h;
   if(mk.length)showMiss();
+  if(jobs.length)sendPics(jobs);
 }
 function importText(text){
   var d;
@@ -170,7 +215,8 @@ function impError(t){$("impmsg").className="err";$("impmsg").textContent=t}
 function pickImport(){$("impfile").value="";$("impfile").click()}
 $("impfile").addEventListener("change",function(){
   var f=this.files[0];if(!f)return;
-  if(f.size>1024*1024){impError("Fayl juda katta. AI bergan JSON faylni tanlang (PDF emas).");return}
+  if(/\.pdf$/i.test(f.name)){impError("Bu PDF. Uni AI'ga yuboring, bu yerga AI bergan JSON faylni yuklang.");return}
+  if(f.size>30*1024*1024){impError("Fayl juda katta (30 MB gacha).");return}
   var r=new FileReader();
   r.onload=function(){importText(r.result)};
   r.onerror=function(){impError("Fayl oʻqilmadi. Kodni nusxalab joylang.")};

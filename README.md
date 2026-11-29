@@ -73,6 +73,10 @@ Format:
 `fan`: `""` (erkin test), `mat`, `fiz`, `kim`, `bio`, `ona`, `rus`, `qq`, `tar`, `geo`, `multi`.
 `javoblar`: har bir band (a, b, ...) uchun alohida ro‘yxat. `nom`, `vaqt`, `rasm` ixtiyoriy.
 
+Rasm: `"rasm_data": "data:image/jpeg;base64,..."` (JPG, PNG, WEBP; har savolga bitta). Buni faqat kod
+ishga tushira oladigan AI to‘g‘ri tayyorlaydi. Rasm kelmasa, `rasm: true` savoli rasm so‘raydi.
+Fayl 30 MB gacha.
+
 ## Rasmlar
 
 Faqat oddiy testda. JPG, PNG, WEBP; telefonda kichraytiriladi (1600 px gacha) va bazada saqlanadi.

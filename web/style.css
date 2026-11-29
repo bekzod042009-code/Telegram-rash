@@ -144,6 +144,8 @@ span.b{cursor:default}
 .imp[open]{padding-bottom:14px}
 .imp textarea{background:#fff;margin-top:10px;font-size:13px}
 .imp label+textarea{margin-top:0}
+.note{background:var(--soft);border:1px solid var(--blue);border-radius:12px;padding:10px 12px;margin-bottom:12px;font-size:14px}
+.note b{display:block;color:var(--blue)}
 .impmsg{margin:12px 0 0;font-size:14px}
 .impmsg b{display:block;color:var(--blue)}
 .impmsg span{display:block;margin-top:4px;overflow-wrap:anywhere}

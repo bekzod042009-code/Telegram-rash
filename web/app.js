@@ -123,7 +123,7 @@ function sync(){
   while(S.ans.length<n){S.meta.push(null);S.ans.push(null);S.w.push(false);S.acc.push([]);S.md.push("key");S.txt.push("");S.img.push(null);S.opt.push(["","","","","",""]);S.need.push(false)}
   S.ans=S.ans.map(function(a){return a!==null&&L.indexOf(a)>=S.k?null:a});
 }
-function valid(a){return /[a-z0-9Ѐ-ӿ]/i.test(a)}
+function valid(a){return /[a-z0-9Ѐ-ӿπ]/i.test(a)}
 function ansOk(i){if(kind(i)==="m")return true;return S.w[i]?S.acc[i].some(valid):S.ans[i]!==null}
 function optsOk(i){for(var j=0;j<K(i);j++)if(!S.opt[i][j].trim())return false;return true}
 /* Rasmli savolda variantlar rasm ichida boʻlishi mumkin, shuning uchun ularning matni shart emas. */
@@ -164,9 +164,14 @@ function shrink(file){
     im.src=url;
   });
 }
-async function onFile(){
-  var file=$("file").files[0],i=pickIdx,draft=S;if(!file)return;
+function onFile(){
+  var file=$("file").files[0],i=pickIdx;if(!file)return;
   var old=S.img[i],m={busy:true,url:URL.createObjectURL(file)};S.img[i]=m;drawImg(i);
+  sendImg(m,file,old).catch(fail);
+}
+/* S.img ichida turgan m uchun rasmni yuklaydi. Xato boʻlsa avvalgi rasm qaytadi. */
+async function sendImg(m,file,old){
+  var draft=S,i;
   try{
     var blob=await shrink(file),d=await api("POST","/api/images",blob);
     m.id=d.id;m.busy=false;m.url="/img/"+d.id;
@@ -175,7 +180,7 @@ async function onFile(){
     dropImg(old);drawImg(i);
   }catch(e){
     i=S.img.indexOf(m);if(draft===S&&i>=0){S.img[i]=old;drawImg(i)}
-    fail(e);
+    throw e;
   }
 }
 function openBox(i){
@@ -200,7 +205,7 @@ function render(fi){
   sync();var h="",i,j;
   for(i=0;i<S.n;i++){
     var t=kind(i);if(isB(i))continue;
-    h+='<div class="row'+(mk.indexOf(i)>-1&&!rowOk(i)?' miss':'')+'" id="r'+i+'">';
+    h+='<div class="row'+(mk.indexOf(i)>-1&&!rowOk(i)?' miss':'')+'" id="row'+i+'">';
     if(t==="o")h+='<div class="qn">'+qNum(i)+'-savol</div>';
     if(!printed)h+='<div class="q'+(t==="o"?' full':'')+'"><textarea class="qtx" maxlength="8000" placeholder="'+qNum(i)+'-savol matni" oninput="S.txt['+i+']=this.value;grow(this);chk('+i+')">'+esc(S.txt[i])+'</textarea><div id="im'+i+'">'+imgBox(i)+'</div></div>';
     if(t==="o"){h+=openBox(i)+'</div>';continue}
@@ -225,7 +230,7 @@ function render(fi){
 function chips(i){return S.acc[i].map(function(a,k){return '<span class="chip">'+esc(a)+'<button aria-label="Olib tashlash" onclick="rm('+i+','+k+')">×</button></span>'}).join("")}
 /* Faqat shu qator yangilanadi: toʻliq qayta chizish keyingi bosishni yoʻqotib qoʻyadi. */
 function drawChips(i){$("ch"+i).innerHTML=chips(i);chk(i)}
-function chk(i){i=groupStart(i);fix();var r=$("r"+i);if(r)r.classList.toggle("miss",mk.indexOf(i)>-1&&!rowOk(i));prog()}
+function chk(i){i=groupStart(i);fix();var r=$("row"+i);if(r)r.classList.toggle("miss",mk.indexOf(i)>-1&&!rowOk(i));prog()}
 function pick(i,j){S.ans[i]=L[j];fix();render()}
 function tw(i){S.w[i]=!S.w[i];fix();render(S.w[i]?i:undefined)}
 function add(i,b){var el=$("in"+i);if(!el)return;var v=el.value.trim().replace(/,$/,"");if(!v)return;el.value="";
@@ -237,7 +242,7 @@ function prog(){var d=0,n=0;for(var i=0;i<S.n;i++)if(!isB(i)){n++;if(rowOk(i))d+
 function fix(){if(!mk.length)return;mk=mk.filter(function(i){return i<S.n&&!isB(i)&&!rowOk(i)});if(mk.length)showMiss();else hideToast()}
 function showMiss(){var m=mk.map(qNum);
   toast(m.length+" ta savolda "+(printed?"javob belgilanmagan":"javob, matn, variant yoki rasm yetishmaydi")+": "+m.slice(0,6).join(", ")+(m.length>6?" …":""),true)}
-function jump(){if(mk.length)$("r"+mk[0]).scrollIntoView({behavior:"smooth",block:"center"})}
+function jump(){if(mk.length)$("row"+mk[0]).scrollIntoView({behavior:"smooth",block:"center"})}
 async function upload(){
   sync();mk=[];var i,q=[];for(i=0;i<S.n;i++)if(!isB(i)&&!rowOk(i))mk.push(i);
   if(mk.length){render();showMiss();jump();return}
